@@ -1,0 +1,10 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "author": "Fusion Deck",
+  "description": "Opt-in Stage 2 stop-cancellation test with a 10-second initial delay and 15-second timeout.",
+  "version": "1.0.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

@@ -109,7 +109,19 @@ Register separate, named handler classes for `workspacePreActivate`, `workspaceA
 
 Each handler should log its event name and immediately capture a fresh context snapshot. Do not assume that pre-activation and post-activation events expose the same active workspace/product. Test at least: mechanical-to-Electronics, schematic-to-PCB where available, switching documents, and closing an active document.
 
-Exit criterion: produce an observed event-order table for the installed Fusion build. Use actual event sequences, not assumed ones, to inform later profile-switch behavior.
+#### Required follow-up — bounded settled-context recheck
+
+Installed-build observations show that workspace metadata can reflect the target workspace while `activeProduct` still reports the previous product, even in activation callbacks. Preserve the original event-time snapshots and test delayed rechecks as a separate experiment, not as a replacement for event observation.
+
+- After activation, mark context as transitioning. If workspace metadata and product/cast results disagree or are missing, schedule fresh, bounded rechecks rather than continuous polling.
+- First verify a documented Fusion-safe scheduling mechanism on the installed build. Do not block or sleep inside an event handler, and never read Fusion API objects from an arbitrary background thread.
+- Define and record the tested workspace/product compatibility criteria; do not infer PCB or schematic classification from localized labels. An unknown workspace mapping is not proof of agreement.
+- Set explicit retry and elapsed-time limits. Log each attempt, elapsed time, fresh workspace/product/cast results, and the terminal outcome: settled, timed out, failed, or superseded.
+- Cancel or supersede pending work on a newer transition, document closure, or add-in stop. A stale attempt must not publish settled state for a previous context.
+- Keep actions unavailable while transitioning or after a timeout/error; do not add command dispatch or profiles in this experiment.
+- Test the supplied document transitions, Design-to-Manufacture-to-Design, rapid successive transitions, closure, stop/restart, and timeout/error behavior. Record build, OS, timing, retries, and limitations in `docs/stage-2.md`. Mark cases not reproducible in Fusion as unverified rather than treating simulated tests as installed-API evidence.
+
+Exit criterion: produce an observed event-order table and verify a bounded, Fusion-safe settled-context recheck for the installed build, including explicit timeout/failure and stale-work cancellation behavior. Use actual observations, not assumed event order or timing, to inform later context-dependent actions and profile switching. The original event-observation results alone do not complete this expanded stage.
 
 ### Stage 3 — Electronics command batches
 
