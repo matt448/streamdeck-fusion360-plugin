@@ -6,6 +6,10 @@ import tempfile
 import traceback
 
 
+class _ExpectedTestFailure(Exception):
+    pass
+
+
 def _new_log_path():
     log_directory = os.path.join(tempfile.gettempdir(), "FusionDeck", "logs")
     os.makedirs(log_directory, exist_ok=True)
@@ -56,9 +60,10 @@ def _write_log(log_path, contents):
         log_file.write(contents)
 
 
-def run(context):
+def _run(simulate_failure=False):
     log_path = None
     ui = None
+    report = None
     try:
         log_path = _new_log_path()
 
@@ -67,6 +72,8 @@ def run(context):
         app = adsk.core.Application.get()
         ui = app.userInterface
         report = _collect_report(app)
+        if simulate_failure:
+            raise _ExpectedTestFailure("Intentional Stage 0 failure test")
         _write_log(log_path, report)
         try:
             ui.messageBox(
@@ -81,8 +88,14 @@ def run(context):
             except OSError as error:
                 report += "\nCould not update the log file: {}".format(error)
             sys.stderr.write(report)
-    except Exception:
-        failure = "Stage 0 failed.\n\n{}".format(traceback.format_exc())
+    except Exception as error:
+        if isinstance(error, _ExpectedTestFailure):
+            heading = "Expected Stage 0 failure test."
+        else:
+            heading = "Stage 0 failed."
+        failure = "{}\n\n{}{}".format(
+            heading, report or "", traceback.format_exc()
+        )
         if log_path:
             try:
                 _write_log(log_path, failure)
@@ -107,6 +120,10 @@ def run(context):
                 sys.stderr.write(failure)
         else:
             sys.stderr.write(failure)
+
+
+def run(context):
+    _run()
 
 
 def stop(context):
