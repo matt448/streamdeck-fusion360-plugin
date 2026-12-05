@@ -84,7 +84,7 @@ Exit criterion: an experiment can log results and failures without crashing Fusi
 
 ### Stage 1 — context snapshot and classification
 
-On demand, log a snapshot containing active workspace `id`, `name`, and `productType`; the active product object type; and the result of all four Electronics casts.
+On demand, log a snapshot containing active workspace `id`, `name`, and `productType`; the active product object type; the result of all four Electronics casts; and the result of `adsk.fusion.Design.cast(activeProduct)` for mechanical design identification. Handle a missing active product and cast failures explicitly.
 
 Classify conservatively:
 
@@ -92,11 +92,16 @@ Classify conservatively:
 - `Schematic.cast(activeProduct)` succeeded → `schematic`.
 - `Library.cast(activeProduct)` succeeded → `library`.
 - `EcadDesign.cast(activeProduct)` succeeded → `ecad_design` (do not equate this automatically with PCB editor).
-- Otherwise, report the raw workspace/product identifiers and `unknown` or a separately proven mechanical context.
+- `adsk.fusion.Design.cast(activeProduct)` succeeded → `mechanical_design`, provided no Electronics cast also matched. This identifies a Design product, not necessarily a particular editing mode or workspace.
+- If casts fail, yield ambiguous matches, or no known type matches, report the raw workspace/product identifiers and `unknown`; do not guess.
 
 Do not infer PCB versus schematic from a localized workspace name alone.
 
-Exit criterion: capture and compare snapshots while moving among the supplied fixtures and relevant workspaces.
+The supplied mechanical fixture reported `adsk::fusion::Design` in `FusionSolidEnvironment` on Fusion build 2707.1.23, but the mechanical cast and classifier still need to be implemented and tested in Fusion. Capture snapshots in mechanical Design, schematic, and PCB contexts; also check no active document and any other relevant workspaces. Verify the cast and its results rather than relying on the recorded workspace ID alone. Record build, results, and errors in `docs/`.
+
+Treat active sketch detection as a separate, unverified capability: a Design product alone does not establish whether a sketch is being edited. Investigate and test an appropriate documented signal before classifying sketch mode.
+
+Exit criterion: the supplied mechanical, schematic, and PCB fixtures are correctly classified in Fusion; missing and ambiguous contexts fail safely as `unknown`. Record any untested contexts and limitations.
 
 ### Stage 2 — workspace and document event observation
 
