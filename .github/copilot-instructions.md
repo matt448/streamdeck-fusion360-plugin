@@ -9,7 +9,7 @@ The two eventual runtime components are deliberately separate:
 - A **Fusion add-in** in Python, responsible for all Autodesk API access and for reporting Fusion state.
 - A **Stream Deck plugin** in TypeScript/Node.js, responsible for Stream Deck actions, button images, and profile switching.
 
-The intended integration design is local-only: a REST API for requested actions and a WebSocket connection for state/events. That architecture is **not** in scope yet. Do not implement either plugin, networking, packaging, profiles, or Stream Deck actions until the staged Fusion API proof of concept below has been validated on a real Fusion installation.
+The intended integration design is local-only: a REST API for requested actions and a WebSocket connection for state/events. Stages 0–5 have produced a bounded proof of concept; follow the additional stages below to reach working buttons and context-driven profile switching. Implement one stage at a time and preserve the limitations in the capability matrix.
 
 ## Intended monorepo layout
 
@@ -69,7 +69,7 @@ These signatures and capabilities are documented as of December 2026; validate t
 
 Important: the Electronics API is currently documented as **preview**. The public API supports reading/navigating the ECAD model, property setters for many existing objects, and batched native Electronics commands; it is not a blanket guarantee that every interactive Electronics operation is scriptable or safe without input.
 
-Documentation-level facts above are not installed-build verification of every context or operation. The [Stage 5 capability decision](docs/stage-5.md) records the actual tested scope and integration limits from Stages 0-4.
+Documentation-level facts above are not installed-build verification of every context or operation. The [Stage 5 capability decision](../docs/stage-5.md) records the actual tested scope and integration limits from Stages 0-4.
 
 ## Staged, independent Fusion proof of concept
 
@@ -155,14 +155,54 @@ Summarize each candidate feature in a capability matrix with: user intent, activ
 
 Only promote a feature to later architecture after it has a reproducible real-Fusion result and a failure mode that can be communicated to the Stream Deck side.
 
-Completed decision: [docs/stage-5.md](docs/stage-5.md). Eligible fixed-command prototypes are distinct from production or unattended support; unverified data reads and switching actions remain unavailable.
+Completed decision: [docs/stage-5.md](../docs/stage-5.md). Eligible fixed-command prototypes are distinct from production or unattended support; unverified data reads and switching actions remain unavailable.
 
-## Later phases — only after the proof of concept
+## Stages 6–11 — working controls and context-driven profiles
 
-1. Define versioned local contracts in `protocol/` first. Include request IDs, response/error shapes, context snapshot schema, capability reporting, and a protocol version. Do not invent endpoints without a proven Fusion-side action.
-2. Add a local-loopback REST action service and a WebSocket event publisher. Serialize all Fusion API work onto a safe Fusion-controlled execution path; never invoke Fusion API objects from an arbitrary network thread. This threading approach is **unverified** until tested with the installed API.
-3. Implement the Stream Deck MK.2 TypeScript plugin last. It should render unavailable features as unavailable, handle reconnects, and switch only among profiles that are packaged with the plugin. The MK.2 has 15 keys; design profiles around validated actions rather than the original aspirational list.
-4. Add independent CI workflows with path filters: Fusion changes, Stream Deck changes, and shared protocol changes. Hardware/Fusion integration remains a manual test until a reliable automation approach is proven.
+The goal is a small, usable end-to-end vertical slice for MK.2: a PCB RATSNEST button and automatic switching among PCB, schematic, and mechanical Design profiles. Add other controls only after their Fusion behavior is proven. These stages are implementation guidance, not claims that the work already exists. Preserve the Stage 0–5 findings and record tests, build/OS, and outstanding limitations in `docs/` after each stage.
+
+### Stage 6 — reliable context identity and sketch investigation
+
+- Address the review finding: workspace/product compatibility alone cannot distinguish two documents of the same type. Investigate documented activation event arguments and document identity; capture the intended target, compare it with the fresh active document during settling, and reject stale or ambiguous snapshots. Do not assume names are unique. If identity cannot be established safely, leave context unavailable and document the limitation.
+- Test switching between two mechanical documents and two PCB documents, including rapid reversals, closure, missing document, queued callbacks, timeouts, and stop/restart. Preserve the observed lag, bounded rechecks, and transition generation/cancellation guards.
+- Investigate `Design.activeEditObject` and sketch casts as a separate experiment; test entry/exit and suitable events in Fusion. Design product alone is not proof of sketch mode. Keep sketch-specific switching unavailable until both detection and transition notification are validated.
+- Exit: same-type document transitions never publish the previous document as settled in tested scenarios; uncertainty leaves actions unavailable. Record what is and is not verified in Fusion.
+
+### Stage 7 — protocol and safe Fusion dispatch
+
+- Define a small versioned, language-neutral contract in `protocol/`: connection/version negotiation, context snapshot with session and transition identity, unknown/transitioning/settled states, capability availability, action request IDs, explicit results/errors, and reconnect/resynchronization semantics. Do not expose arbitrary command strings.
+- Build a Fusion-side dispatcher for a fixed allowlist, initially RATSNEST and optionally DISPLAY ALL. Revalidate the active document identity, Board, workspace, and current settled generation on Fusion's controlled thread at execution time, not only when a request is received. Reject stale, invalid, disconnected, and unsupported requests.
+- Validate bounded scheduling, cancellation, shutdown, duplicates, timeout, and a document change between request and execution using a local test harness and real Fusion fixtures. A timeout must not imply a command did not execute; define an explicit unknown-outcome response and avoid automatic retries of potentially mutating commands.
+- Keep UPDATE supervised and experimental: do not expose it as an unattended action while dialogs, skipped libraries, and rollback remain unverified. Use disposable designs for state-changing tests.
+- Exit: an independent local harness can request an allowlisted action, receive a truthful result, and demonstrate rejection after a context change, with no Fusion API object accessed from a network worker.
+
+### Stage 8 — local transport and independent integration
+
+- Implement loopback-only REST requests and WebSocket state/events using the agreed contract. Choose a documented, supported library/runtime compatible with Fusion; make startup, shutdown, port conflicts, and dependencies explicit. Design local authentication/origin restrictions and input validation before exposing state-changing requests; loopback alone is not authorization.
+- Send a full current snapshot on connection/reconnection, followed by ordered updates with session and transition identity. Handle disconnect, Fusion restart, duplicate/out-of-order messages, incompatible versions, slow clients, and unavailable/unknown contexts without presenting stale state as current.
+- Test the Fusion service with a standalone client, without Stream Deck hardware. Verify refusal of untrusted/invalid requests, safe failure after disconnect or timeout, and cleanup after stop/restart.
+- Exit: the independent client observes correct context transitions and can execute the guarded RATSNEST action on a disposable PCB, with a clear success/error or unknown outcome.
+
+### Stage 9 — Stream Deck actions and first working button
+
+- Verify current Elgato SDK requirements, supported runtime, and packaging against official documentation. Implement the TypeScript plugin with independently testable transport, state, and action components.
+- Add a RATSNEST action with meaningful ready, unavailable/transitioning, disconnected, busy, success, and error feedback. Disable or reject presses outside a freshly settled PCB context. Never retry a timed-out action automatically. Provide a diagnostic connection/context indicator if useful.
+- Test with a mock Fusion service, then with real Fusion and MK.2: press on a disposable PCB, switch away, disconnect/reconnect, restart either side, and exercise errors and rapid presses. Record observed Fusion effect separately from API success.
+- Exit: a physical MK.2 button reliably invokes the verified operation and accurately communicates unavailable and failure states.
+
+### Stage 10 — automatic context-driven profile switching
+
+- Verify current Elgato profile-switching API and distribution constraints before implementation. Package a minimal PCB, schematic, and mechanical Design profile suitable for MK.2; use real, tested controls, with unsupported actions visibly unavailable or omitted. Provide a clear setup guide.
+- Map only fresh, settled, verified contexts to packaged profiles. Transitioning, unknown, unsupported, or disconnected state must not select a misleading profile. Define and document fallback behavior, opt-in/disable controls, manual user overrides, device selection, and behavior when multiple devices are connected. Do not assume a profile switch succeeded; report failures.
+- Test PCB ↔ schematic ↔ mechanical and same-type document switches, rapid transitions, closure, Fusion and Stream Deck restarts, reconnect, missing profiles, and manual override. Test sketch-specific switching only after Stage 6 validates its signal and transitions.
+- Exit: on a physical MK.2, correct profiles switch after verified context settles, stale events cannot switch back, and failure/disconnection has the documented safe behavior.
+
+### Stage 11 — usable release and maintenance boundaries
+
+- Write installation, configuration, troubleshooting, tested-platform/build, known-limitations, and uninstall instructions for both components. Include a short demo and clearly identify the project as an early personal project.
+- Add independent automated checks for Python and TypeScript plus contract tests; shared protocol changes trigger both. Use mocks for unit tests and record real-Fusion/hardware checks separately. Verify install, upgrade, stop/restart, and clean uninstall on supported setups.
+- Review local-service security, licensing/dependency compatibility, logging privacy, and Marketplace requirements if distribution there is later requested. Do not claim support for untested platforms or capabilities.
+- Exit: another tester can install both components, operate the verified button and profile switching, and recover from common disconnects using the documentation. Record remaining release risks and support expectations.
 
 ## Source-of-truth links
 
