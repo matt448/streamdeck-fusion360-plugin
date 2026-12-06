@@ -134,7 +134,7 @@ Only when `Board.cast(app.activeProduct)` returns a valid board, create an input
 
 For destructive or state-changing experiments, set and document `stopOnError` and `rollbackOnError`; default rollback behavior is preferred for early experiments. Commands must include all information needed to run without interactive prompts.
 
-Then test `RATSNEST;` on the disposable board only. Confirm its visual/data effect and its reported result. Do not use generic UI command execution as a substitute for the documented Electronics command-batch API.
+Then test `RATSNEST;` on the disposable board only. Record its observed visual/data behavior and reported result. Successful documented API execution with feedback consistent with the fixture state and matching manual RATSNEST behavior is sufficient for this proof of concept; a new visible geometry change is not required. Record polygon-recalculation or other unverified effects as limitations. Manual execution is a comparison, not a substitute for the documented Electronics command-batch API.
 
 ### Stage 4 — `UPDATE` feasibility investigation
 
