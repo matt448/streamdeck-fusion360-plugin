@@ -1,0 +1,10 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "addin",
+  "author": "Fusion Deck",
+  "description": "Queue a fixed RATSNEST action for the disposable test-pcb fixture with document-switch cancellation.",
+  "version": "1.0.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}

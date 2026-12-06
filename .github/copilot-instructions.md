@@ -41,6 +41,10 @@ fusion-deck/
 
 Keep any eventual Fusion-specific imports (`adsk.core`, `adsk.fusion`, `adsk.electron`) inside the Fusion-side code. Keep Node/Stream Deck SDK imports inside `streamdeck-plugin`. Shared protocol schemas must be language-neutral. Do not make the Stream Deck side call Autodesk APIs directly.
 
+## Project risk calibration
+
+This is a personal project, and Fusion experiments are run against explicitly disposable documents. Prefer practical, direct implementation over production-grade ceremony: avoid redundant confirmation prompts, retries, defensive machinery, and repeated manual checks when they do not address a concrete risk. Keep changes scoped to the disposable fixture, report failures clearly, and distinguish verified behavior from assumptions. This calibration does not apply to production documents or remove the need for appropriate security when transport is introduced.
+
 ## Engineering rules
 
 - Favor a small, evidence-driven proof of concept over speculative abstractions.
@@ -168,14 +172,14 @@ The goal is a small, usable end-to-end vertical slice for MK.2: a PCB RATSNEST b
 - Investigate `Design.activeEditObject` and sketch casts as a separate experiment; test entry/exit and suitable events in Fusion. Design product alone is not proof of sketch mode. Keep sketch-specific switching unavailable until both detection and transition notification are validated.
 - Exit: same-type document transitions never publish the previous document as settled in tested scenarios; uncertainty leaves actions unavailable. Record what is and is not verified in Fusion.
 
-### Stage 7 — protocol and safe Fusion dispatch
+### Stage 7 — minimal Fusion dispatch proof of concept
 
-- Define a small versioned, language-neutral contract in `protocol/`: connection/version negotiation, context snapshot with session and transition identity, unknown/transitioning/settled states, capability availability, action request IDs, explicit results/errors, and reconnect/resynchronization semantics. Do not expose arbitrary command strings.
-- Build a Fusion-side dispatcher for a fixed allowlist, initially RATSNEST and optionally DISPLAY ALL. Revalidate the active document identity, Board, workspace, and current settled generation on Fusion's controlled thread at execution time, not only when a request is received. Reject stale, invalid, disconnected, and unsupported requests.
-- Treat document-switch notifications as a cancellation barrier: invalidate the settled generation and cancel every queued, not-yet-started command on document activation/deactivation/closure, even if the destination document identity is unavailable. Each queued callback must independently compare its captured generation before executing, so missed cancellation cannot run stale work. Keep commands unavailable while context is transitioning or unknown.
-- Validate bounded scheduling, cancellation, shutdown, duplicates, timeout, and a document change between request and execution using a local test harness and real Fusion fixtures. A switch cannot retroactively cancel a command already executing; report its actual or unknown outcome. A timeout must not imply a command did not execute; define an explicit unknown-outcome response and avoid automatic retries of potentially mutating commands.
-- Keep UPDATE supervised and experimental: do not expose it as an unattended action while dialogs, skipped libraries, and rollback remain unverified. Use disposable designs for state-changing tests.
-- Exit: an independent local harness can request an allowlisted action, receive a truthful result, and demonstrate rejection after a context change, with no Fusion API object accessed from a network worker.
+- Implement a small Fusion-side dispatcher and minimal request/result shape. Do not build the REST/WebSocket transport or a production protocol here; those belong to Stage 8.
+- Start with one fixed action, RATSNEST, on the disposable `test-pcb` fixture. Do not accept arbitrary command strings. Re-read the active document identity, Board, and PCB workspace in the Fusion callback immediately before execution.
+- Prefer the Board owned by the active `BoardDocument`; if it is missing or invalid, use the active Board only when its `parentDocument.creationId` matches the active document's unique ID.
+- A document/workspace transition invalidates the current generation and cancels queued work that has not started. The callback also checks its captured generation. A command already executing cannot be canceled retroactively.
+- Use a simple bounded callback wait, clear logs/results, and no automatic retries. Return to Fusion's event loop after queuing; do not show a modal dialog before the custom-event callback runs. Test the successful action, rejection after a queued context switch, and a basic command failure with a small local harness; then make one real-Fusion run on the disposable board. Do not require the user to race document tabs.
+- Keep UPDATE out of this prototype. Stage 7 is complete when the harness gets a truthful RATSNEST result and a queued request is rejected after a context change; record the real-Fusion result separately.
 
 ### Stage 8 — local transport and independent integration
 
