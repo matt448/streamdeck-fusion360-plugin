@@ -1,0 +1,236 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Fusion Deck local bridge",
+    "version": "1.0.0",
+    "description": "Loopback-only REST contract for the Stage 8 Fusion add-in."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:47653",
+      "description": "Fusion add-in loopback listener"
+    }
+  ],
+  "security": [
+    {
+      "BearerToken": [],
+      "ProtocolVersion": []
+    }
+  ],
+  "paths": {
+    "/v1/state": {
+      "get": {
+        "operationId": "getState",
+        "summary": "Get the current Fusion context snapshot",
+        "responses": {
+          "200": {
+            "description": "Current snapshot, including unknown or transitioning contexts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "schemas/state-snapshot.schema.json"
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "426": {"$ref": "#/components/responses/UnsupportedProtocol"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/actions": {
+      "post": {
+        "operationId": "submitAction",
+        "summary": "Queue the fixed RATSNEST action",
+        "description": "Only the ratsnest action is accepted, and only for the current settled test-pcb context. Reusing an identical request_id is idempotent; reusing it with a different payload is a conflict.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "schemas/action-request.schema.json"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "An idempotent replay whose request is already terminal.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ActionSubmission"}
+              }
+            }
+          },
+          "202": {
+            "description": "The request was accepted or is already pending.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ActionSubmission"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {
+            "description": "The context is stale or request_id conflicts with a prior payload.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "schemas/error-response.schema.json"}
+              }
+            }
+          },
+          "413": {"$ref": "#/components/responses/TooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "426": {"$ref": "#/components/responses/UnsupportedProtocol"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "503": {
+            "description": "The Fusion action could not be submitted.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ActionSubmission"}
+              }
+            }
+          },
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/actions/{request_id}": {
+      "get": {
+        "operationId": "getAction",
+        "summary": "Get the current status of an action request",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string", "format": "uuid"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Request payload, current status, and terminal result if available.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/StoredAction"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "426": {"$ref": "#/components/responses/UnsupportedProtocol"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Random local token stored in the user's FusionDeck configuration directory."
+      },
+      "ProtocolVersion": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-FusionDeck-Protocol-Version",
+        "description": "Must be set to 1."
+      }
+    },
+    "schemas": {
+      "ActionSubmission": {
+        "type": "object",
+        "required": ["request_id", "status", "result"],
+        "properties": {
+          "request_id": {"type": "string", "format": "uuid"},
+          "status": {
+            "enum": [
+              "queued",
+              "succeeded",
+              "failed",
+              "rejected",
+              "cancelled",
+              "timed_out"
+            ]
+          },
+          "result": {
+            "oneOf": [
+              {"$ref": "schemas/action-result.schema.json"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "StoredAction": {
+        "type": "object",
+        "required": ["request", "status", "result"],
+        "properties": {
+          "request": {"$ref": "schemas/action-request.schema.json"},
+          "status": {
+            "enum": [
+              "received",
+              "queued",
+              "succeeded",
+              "failed",
+              "rejected",
+              "cancelled",
+              "timed_out"
+            ]
+          },
+          "result": {
+            "oneOf": [
+              {"$ref": "schemas/action-result.schema.json"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid JSON or request shape.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "Unauthorized": {
+        "description": "Missing or invalid bearer token.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "Forbidden": {
+        "description": "Non-loopback, disallowed Host, or browser-originated request.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "UnsupportedProtocol": {
+        "description": "Missing or unsupported protocol version.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "NotFound": {
+        "description": "No retained request exists for this ID.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "TooLarge": {
+        "description": "Request body exceeds 16 KiB.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "UnsupportedMediaType": {
+        "description": "Action requests must use application/json.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "TooManyRequests": {
+        "description": "The bounded per-session action-result store is full.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      },
+      "InternalError": {
+        "description": "An unexpected request-handler failure.",
+        "content": {"application/json": {"schema": {"$ref": "schemas/error-response.schema.json"}}}
+      }
+    }
+  }
+}

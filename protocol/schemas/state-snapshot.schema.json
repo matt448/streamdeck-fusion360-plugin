@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fusiondeck.local/protocol/schemas/state-snapshot.schema.json",
+  "title": "Fusion Deck state snapshot",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "type",
+    "seq",
+    "session_id",
+    "timestamp_utc",
+    "transition_id",
+    "generation",
+    "context_state",
+    "context",
+    "capabilities"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": 1
+    },
+    "type": {
+      "enum": ["snapshot", "state"]
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "transition_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "context_state": {
+      "enum": ["transitioning", "settled", "unknown"]
+    },
+    "reason": {
+      "type": ["string", "null"]
+    },
+    "context": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "document_id",
+            "document_name",
+            "classification",
+            "active_product_type",
+            "workspace",
+            "identity_status",
+            "product_document_identity",
+            "errors"
+          ],
+          "properties": {
+            "document_id": {"type": ["string", "null"]},
+            "document_name": {"type": ["string", "null"]},
+            "classification": {"type": "string"},
+            "active_product_type": {"type": ["string", "null"]},
+            "workspace": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["id", "name", "product_type"],
+                  "properties": {
+                    "id": {"type": ["string", "null"]},
+                    "name": {"type": ["string", "null"]},
+                    "product_type": {"type": ["string", "null"]}
+                  },
+                  "additionalProperties": true
+                },
+                {"type": "null"}
+              ]
+            },
+            "identity_status": {"type": "string"},
+            "product_document_identity": {
+              "type": "object",
+              "additionalProperties": true
+            },
+            "errors": {
+              "type": "array",
+              "items": {"type": "object"}
+            }
+          },
+          "additionalProperties": true
+        },
+        {"type": "null"}
+      ]
+    },
+    "capabilities": {
+      "type": "object",
+      "required": ["ratsnest"],
+      "properties": {
+        "ratsnest": {
+          "type": "object",
+          "required": ["available", "reason"],
+          "properties": {
+            "available": {"type": "boolean"},
+            "reason": {"type": ["string", "null"]}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": true
+}

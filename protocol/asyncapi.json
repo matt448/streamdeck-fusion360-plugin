@@ -1,0 +1,98 @@
+{
+  "asyncapi": "2.6.0",
+  "info": {
+    "title": "Fusion Deck local events",
+    "version": "1.0.0",
+    "description": "Ordered WebSocket state and action-result events for the Stage 8 Fusion add-in."
+  },
+  "servers": {
+    "loopback": {
+      "url": "127.0.0.1:47653",
+      "protocol": "ws",
+      "security": [
+        {
+          "BearerToken": [],
+          "ProtocolVersion": []
+        }
+      ]
+    }
+  },
+  "defaultContentType": "application/json",
+  "channels": {
+    "/v1/events": {
+      "subscribe": {
+        "operationId": "receiveFusionEvents",
+        "summary": "Receive current state and ordered updates",
+        "message": {
+          "oneOf": [
+            {"$ref": "#/components/messages/InitialSnapshot"},
+            {"$ref": "#/components/messages/StateUpdate"},
+            {"$ref": "#/components/messages/ActionResult"}
+          ]
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "Authorization",
+        "description": "Supply the value as Bearer <token>."
+      },
+      "ProtocolVersion": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-FusionDeck-Protocol-Version"
+      }
+    },
+    "messages": {
+      "InitialSnapshot": {
+        "name": "InitialSnapshot",
+        "payload": {
+          "allOf": [
+            {"$ref": "schemas/state-snapshot.schema.json"},
+            {"properties": {"type": {"const": "snapshot"}}}
+          ]
+        }
+      },
+      "StateUpdate": {
+        "name": "StateUpdate",
+        "payload": {
+          "allOf": [
+            {"$ref": "schemas/state-snapshot.schema.json"},
+            {"properties": {"type": {"const": "state"}}}
+          ]
+        }
+      },
+      "ActionResult": {
+        "name": "ActionResult",
+        "payload": {
+          "type": "object",
+          "required": [
+            "protocol_version",
+            "type",
+            "seq",
+            "session_id",
+            "timestamp_utc",
+            "transition_id",
+            "action_result"
+          ],
+          "properties": {
+            "protocol_version": {"const": 1},
+            "type": {"const": "action_result"},
+            "seq": {"type": "integer", "minimum": 1},
+            "session_id": {"type": "string"},
+            "timestamp_utc": {"type": "string", "format": "date-time"},
+            "transition_id": {"type": "string"},
+            "action_result": {
+              "$ref": "schemas/action-result.schema.json"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}

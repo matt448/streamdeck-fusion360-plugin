@@ -5,6 +5,7 @@ __pycache__/
 venv/
 .pytest_cache/
 .mypy_cache/
+fusion-addin/stage8/Stage8Bridge/lib/
 
 # Node.js
 node_modules/

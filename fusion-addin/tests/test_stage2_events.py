@@ -169,6 +169,16 @@ class EventTests(unittest.TestCase):
         self.assertTrue(all(len(event.handlers) == 1 for event in self.events.values()))
         self.module.stop({})
 
+    def test_record_callback_runs_without_startup_or_stop_notifications(self):
+        records = []
+        started = self.module._run(
+            {}, record_callback=records.append, show_notifications=False
+        )
+        self.assertTrue(started)
+        self.module.stop({})
+        self.assertEqual([record["kind"] for record in records], ["started", "stopped"])
+        self.assertFalse(self.messages)
+
     def test_snapshot_failure_keeps_event_and_traceback(self):
         self.module.run({})
         with patch.object(self.module._snapshot_module, "collect_snapshot",

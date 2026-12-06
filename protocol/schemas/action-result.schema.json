@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fusiondeck.local/protocol/schemas/action-result.schema.json",
+  "title": "Fusion Deck action result",
+  "type": "object",
+  "required": ["request_id", "action", "status"],
+  "properties": {
+    "request_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "action": {
+      "const": "ratsnest"
+    },
+    "status": {
+      "enum": [
+        "queued",
+        "succeeded",
+        "failed",
+        "rejected",
+        "cancelled",
+        "timed_out"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "document_id": {
+      "type": "string"
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "execution": {
+      "type": "object"
+    },
+    "error": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}
