@@ -1,0 +1,27 @@
+{
+  "name": "fusion-deck",
+  "version": "0.9.0",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "build": "tsc --noEmit && node tools/assets.ts && esbuild src/plugin.ts --bundle --platform=node --target=node24 --format=cjs --outfile=com.matt448.fusion-deck.sdPlugin/bin/plugin.cjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "validate": "streamdeck validate com.matt448.fusion-deck.sdPlugin",
+    "pack": "npm run build && streamdeck pack com.matt448.fusion-deck.sdPlugin --output dist --force"
+  },
+  "dependencies": {
+    "@elgato/streamdeck": "^3.0.6",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@elgato/cli": "^1.7.1",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.1",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}
