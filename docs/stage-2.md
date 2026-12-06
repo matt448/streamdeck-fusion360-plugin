@@ -506,3 +506,11 @@ delayed-snapshot exceptions remain unverified in Fusion (covered only by
 simulated tests). Stop cancellation used opt-in timing and stopped before
 queueing. These findings are specific to Fusion 2707.1.23 on the tested OS;
 they are not a general compatibility guarantee.
+
+## Shared-engine follow-up
+
+[Stage 6](stage-6.md) uses this engine with an optional identity/sketch observer.
+Default Stage 2 behavior and timing remain unchanged. The recorded Stage 2
+workspace/product checks alone cannot distinguish two documents of the same
+type; do not use them as proof of document identity for later dispatch.
+Stage 6's new identity checks require their own installed-Fusion validation.
