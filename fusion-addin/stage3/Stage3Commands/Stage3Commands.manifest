@@ -1,0 +1,10 @@
+{
+  "autodeskProduct": "Fusion",
+  "type": "script",
+  "author": "Fusion Deck",
+  "description": "Test DISPLAY ALL and separately confirmed RATSNEST batches on the disposable test-pcb fixture.",
+  "version": "1.0.0",
+  "runOnStartup": false,
+  "supportedOS": "windows|mac",
+  "editEnabled": true
+}
