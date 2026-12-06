@@ -29,6 +29,8 @@ _custom_event_id = None
 _pending = None
 _initial_delay_seconds = RECHECK_INTERVAL_SECONDS
 _timeout_seconds = RECHECK_TIMEOUT_SECONDS
+_context_observer = None
+_stage_number = 2
 
 # These workspace/product pairs were observed on Fusion 2707.1.23.
 _COMPATIBILITY = {
@@ -49,19 +51,37 @@ def _write_record(record):
         _sequence += 1
         record["sequence"] = _sequence
         record["timestamp_utc"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        if _context_observer is not None:
+            record["session_id"] = _context_observer.session_id
         with open(_log_path, "a", encoding="utf-8") as log_file:
             log_file.write(json.dumps(record, ensure_ascii=True) + "\n")
 
 
-def _compatible(snapshot, target):
+def _capture_snapshot(app):
+    snapshot = _snapshot_module.collect_snapshot(app, adsk.electron, adsk.fusion)
+    if _context_observer is not None:
+        _context_observer.enrich_snapshot(app, snapshot)
+    return snapshot
+
+
+def _activation_events():
+    events = ("documentActivated", "workspaceActivated")
+    return events + (_context_observer.recheck_events if _context_observer is not None else ())
+
+
+def _compatible(snapshot, target, document_target=None):
     workspace = snapshot["workspace"]
     if workspace is None or snapshot["document_name"] is None or snapshot["errors"]:
         return False
     pair = (workspace["id"], workspace["productType"])
     expected = _COMPATIBILITY.get(pair)
-    return (
+    compatible = (
         pair == target and expected is not None
         and (snapshot["active_product_type"], snapshot["classification"]) == expected
+    )
+    return compatible and (
+        _context_observer is None
+        or _context_observer.compatible(snapshot, document_target)
     )
 
 
@@ -87,13 +107,17 @@ def _finish(outcome, reason):
         "initial_delay_seconds": pending["initial_delay_seconds"],
         "timeout_seconds": pending["timeout_seconds"],
     }
+    if _context_observer is not None:
+        record["target_document"] = pending["document_target"]
     try:
         _write_record(record)
     except Exception:
-        sys.stderr.write("Stage 2 could not log recheck outcome:\n" + traceback.format_exc())
+        sys.stderr.write("Stage {} could not log recheck outcome:\n".format(
+            _stage_number
+        ) + traceback.format_exc())
     if outcome in ("timed_out", "failed"):
         # This path can run on a timer thread: never call Autodesk logging here.
-        sys.stderr.write("Stage 2 recheck {}: {}\n".format(outcome, reason))
+        sys.stderr.write("Stage {} recheck {}: {}\n".format(_stage_number, outcome, reason))
 
 
 def _expire(transition_id):
@@ -120,8 +144,8 @@ def _queue_recheck(app, event_id, transition_id):
             if not result:
                 # Build 2707.1.23 delivered callbacks despite returning False.
                 sys.stderr.write(
-                    "Stage 2 queue returned {!r} ({}); awaiting actual callback "
-                    "until the deadline.\n".format(result, type(result).__name__)
+                    "Stage {} queue returned {!r} ({}); awaiting actual callback "
+                    "until the deadline.\n".format(_stage_number, result, type(result).__name__)
                 )
         except Exception:
             _finish("failed", "Could not queue custom event:\n" + traceback.format_exc())
@@ -152,6 +176,7 @@ def _begin_recheck(record):
             "started": time.monotonic(),
             "attempts": 0,
             "target": (workspace["id"], workspace["productType"]) if workspace else None,
+            "document_target": record.get("target_document"),
             "snapshot": snapshot,
             "timers": [],
             "initial_delay_seconds": _initial_delay_seconds,
@@ -165,11 +190,16 @@ def _begin_recheck(record):
                 "context_state": "transitioning",
                 "actions_available": False,
                 "target_workspace": _pending["target"],
+                **({"target_document": _pending["document_target"]}
+                   if _context_observer is not None else {}),
                 "initial_delay_seconds": _pending["initial_delay_seconds"],
                 "timeout_seconds": _pending["timeout_seconds"],
             })
             if record.get("error") or (snapshot is not None and snapshot["errors"]):
                 _finish("failed", "Activation snapshot failed; see triggering event")
+                return
+            if _context_observer is not None and _pending["document_target"] is None:
+                _finish("failed", "No unambiguous intended document identity")
                 return
             watchdog = threading.Timer(
                 _pending["timeout_seconds"], _expire, args=(_pending["id"],)
@@ -195,7 +225,7 @@ def _recheck(transition_id):
         try:
             _pending["attempts"] += 1
             app = adsk.core.Application.get()
-            snapshot = _snapshot_module.collect_snapshot(app, adsk.electron, adsk.fusion)
+            snapshot = _capture_snapshot(app)
             if _pending is None or _pending["id"] != transition_id:
                 return
             _pending["snapshot"] = snapshot
@@ -208,13 +238,22 @@ def _recheck(transition_id):
                 "callback_thread_id": threading.get_ident(),
                 "main_thread_id": _main_thread_id,
                 "snapshot": snapshot,
+                **({"target_document": _pending["document_target"]}
+                   if _context_observer is not None else {}),
             })
             if snapshot["errors"]:
-                _finish("failed", "Snapshot contains cast errors")
+                _finish("failed", (
+                    "Snapshot contains context/identity/sketch errors"
+                    if _context_observer is not None else "Snapshot contains cast errors"
+                ))
             elif time.monotonic() - _pending["started"] >= _pending["timeout_seconds"]:
                 _finish("timed_out", "Snapshot completed after elapsed-time limit")
-            elif _compatible(snapshot, _pending["target"]):
-                _finish("settled", "Workspace/product pair agrees with observed compatibility")
+            elif _compatible(snapshot, _pending["target"], _pending["document_target"]):
+                _finish("settled", (
+                    "Workspace/product pair and intended document identities agree"
+                    if _context_observer is not None
+                    else "Workspace/product pair agrees with observed compatibility"
+                ))
             elif _pending["attempts"] >= RECHECK_MAX_ATTEMPTS:
                 _finish("timed_out", "Attempt limit reached without compatible context")
             else:
@@ -231,10 +270,16 @@ def _report_error(message):
         sys.stderr.write("Could not log to Fusion:\n" + traceback.format_exc())
 
 
-def _observe(event_name):
+def _observe(event_name, args=None):
     if not _running:
         return
-    if event_name not in ("documentActivated", "workspaceActivated"):
+    if _context_observer is not None and threading.get_ident() != _main_thread_id:
+        reason = "Observation callback did not execute on the add-in's main thread"
+        sys.stderr.write("Stage {}: {}\n".format(_stage_number, reason))
+        with _lock:
+            _finish("failed", reason)
+        return
+    if event_name not in _activation_events():
         with _lock:
             _finish("superseded", "Transition or closure event: " + event_name)
     record = {
@@ -243,71 +288,82 @@ def _observe(event_name):
     }
     try:
         app = adsk.core.Application.get()
-        record["snapshot"] = _snapshot_module.collect_snapshot(
-            app, adsk.electron, adsk.fusion
-        )
+        if _context_observer is not None:
+            try:
+                record.update(_context_observer.event_details(app, event_name, args))
+            except Exception:
+                _context_observer.invalidate()
+                record["error"] = traceback.format_exc()
+                _report_error("Stage {} {} event arguments failed:\n{}".format(
+                    _stage_number, event_name, record["error"]
+                ))
+        record["snapshot"] = _capture_snapshot(app)
     except Exception:
+        if _context_observer is not None:
+            _context_observer.invalidate()
         record["error"] = traceback.format_exc()
-        _report_error("Stage 2 {} snapshot failed:\n{}".format(event_name, record["error"]))
+        _report_error("Stage {} {} snapshot failed:\n{}".format(
+            _stage_number, event_name, record["error"]
+        ))
     else:
         if record["snapshot"]["errors"]:
-            _report_error("Stage 2 {} cast errors:\n{}".format(
-                event_name, json.dumps(record["snapshot"]["errors"], indent=2)
+            _report_error("Stage {} {} snapshot errors:\n{}".format(
+                _stage_number, event_name, json.dumps(record["snapshot"]["errors"], indent=2)
             ))
     try:
         _write_record(record)
     except Exception:
-        _report_error("Stage 2 event log failed:\n" + traceback.format_exc())
+        _report_error("Stage {} event log failed:\n".format(_stage_number) + traceback.format_exc())
         with _lock:
             _finish("failed", "Could not log activation event")
         return
-    if event_name in ("documentActivated", "workspaceActivated"):
+    if event_name in _activation_events():
         _begin_recheck(record)
 
 
 class WorkspacePreActivateHandler(adsk.core.WorkspaceEventHandler):
     def notify(self, args):
-        _observe("workspacePreActivate")
+        _observe("workspacePreActivate", args)
 
 
 class WorkspaceActivatedHandler(adsk.core.WorkspaceEventHandler):
     def notify(self, args):
-        _observe("workspaceActivated")
+        _observe("workspaceActivated", args)
 
 
 class WorkspacePreDeactivateHandler(adsk.core.WorkspaceEventHandler):
     def notify(self, args):
-        _observe("workspacePreDeactivate")
+        _observe("workspacePreDeactivate", args)
 
 
 class WorkspaceDeactivatedHandler(adsk.core.WorkspaceEventHandler):
     def notify(self, args):
-        _observe("workspaceDeactivated")
+        _observe("workspaceDeactivated", args)
 
 
 class DocumentActivatingHandler(adsk.core.DocumentEventHandler):
     def notify(self, args):
-        _observe("documentActivating")
+        _observe("documentActivating", args)
 
 
 class DocumentActivatedHandler(adsk.core.DocumentEventHandler):
     def notify(self, args):
-        _observe("documentActivated")
+        _observe("documentActivated", args)
 
 
 class DocumentDeactivatingHandler(adsk.core.DocumentEventHandler):
     def notify(self, args):
-        _observe("documentDeactivating")
+        _observe("documentDeactivating", args)
 
 
 class DocumentDeactivatedHandler(adsk.core.DocumentEventHandler):
     def notify(self, args):
-        _observe("documentDeactivated")
+        _observe("documentDeactivated", args)
 
 
 class DocumentClosingHandler(adsk.core.DocumentEventHandler):
     def notify(self, args):
-        _observe("documentClosing")
+        _observe("documentClosing", args)
 
 
 class RecheckHandler(adsk.core.CustomEventHandler):
@@ -324,6 +380,8 @@ def _stop_rechecks():
     with _lock:
         _running = False
         _finish("superseded", "Add-in stopped")
+        if _context_observer is not None:
+            _context_observer.invalidate()
 
 
 def _unregister_custom_event():
@@ -363,12 +421,17 @@ def _notify(message):
         _report_error(message + "\nCould not display message:\n" + traceback.format_exc())
 
 
-def _run(context, stop_test_mode=False):
+def _run(context, stop_test_mode=False, context_observer=None):
     global _snapshot_module, _log_path, _sequence, _running, _main_thread_id, _custom_event_id
     global _initial_delay_seconds, _timeout_seconds
+    global _context_observer, _stage_number
     if handlers or _custom_event_id is not None:
-        _notify("Stage 2 still has registered handlers. Stop it before running again.")
+        _notify("Stage {} still has registered handlers. Stop it before running again.".format(
+            _stage_number
+        ))
         return
+    _context_observer = context_observer
+    _stage_number = 6 if context_observer is not None else 2
     _log_path = None
     _sequence = 0
     _initial_delay_seconds = 10.0 if stop_test_mode else RECHECK_INTERVAL_SECONDS
@@ -376,12 +439,16 @@ def _run(context, stop_test_mode=False):
     try:
         app = adsk.core.Application.get()
         _main_thread_id = threading.get_ident()
+        if _context_observer is not None:
+            _context_observer.start()
         ui = app.userInterface
         directory = os.path.join(tempfile.gettempdir(), "FusionDeck", "logs")
         os.makedirs(directory, exist_ok=True)
         timestamp = datetime.datetime.now(datetime.timezone.utc)
         _log_path = os.path.join(
-            directory, "stage-2-{}.jsonl".format(timestamp.strftime("%Y%m%dT%H%M%S%fZ"))
+            directory, "stage-{}-{}.jsonl".format(
+                _stage_number, timestamp.strftime("%Y%m%dT%H%M%S%fZ")
+            )
         )
         script_path = os.path.join(
             os.path.dirname(__file__), "..", "..", "stage1",
@@ -396,7 +463,7 @@ def _run(context, stop_test_mode=False):
             "kind": "started",
             "fusion_version": app.version,
             "os": platform.platform(),
-            "snapshot": _snapshot_module.collect_snapshot(app, adsk.electron, adsk.fusion),
+            "snapshot": _capture_snapshot(app),
             "recheck_interval_seconds": RECHECK_INTERVAL_SECONDS,
             "recheck_timeout_seconds": _timeout_seconds,
             "recheck_initial_delay_seconds": _initial_delay_seconds,
@@ -405,8 +472,12 @@ def _run(context, stop_test_mode=False):
             "main_thread_id": _main_thread_id,
             "scheduling_api": "Application.fireCustomEvent -> CustomEventHandler.notify",
         }
+        if _context_observer is not None:
+            started_record["target_document"] = _context_observer.initial_target(
+                started_record["snapshot"]
+            )
         _write_record(started_record)
-        event_id = "FusionDeck.Stage2." + uuid.uuid4().hex
+        event_id = "FusionDeck.Stage{}.".format(_stage_number) + uuid.uuid4().hex
         custom_event = app.registerCustomEvent(event_id)
         if custom_event is None:
             raise RuntimeError("registerCustomEvent returned no event")
@@ -426,6 +497,8 @@ def _run(context, stop_test_mode=False):
             (app, "documentDeactivated", DocumentDeactivatedHandler),
             (app, "documentClosing", DocumentClosingHandler),
         )
+        if _context_observer is not None:
+            registrations += _context_observer.registrations(app, ui)
         for owner, event_name, handler_type in registrations:
             event = getattr(owner, event_name)
             handler = handler_type()
@@ -435,14 +508,21 @@ def _run(context, stop_test_mode=False):
         _running = True
         if stop_test_mode:
             _notify(
-                "Stage 2 STOP TEST mode.\nLog: {}\n\n"
-                "Close this message, then stop Stage2StopTest within 10 seconds. "
-                "Do not switch documents or workspaces.".format(_log_path)
+                "Stage {} STOP TEST mode.\nLog: {}\n\n"
+                "Close this message, then stop this add-in within 10 seconds. "
+                "Do not switch documents or workspaces.".format(_stage_number, _log_path)
             )
             _begin_recheck(started_record)
         else:
-            _notify("Stage 2 is observing events.\nLog: {}\n\n"
-                    "Switch fixtures/workspaces, then stop this add-in.".format(_log_path))
+            _notify("Stage {} is observing events.\nLog: {}\n\n"
+                    "Switch fixtures/workspaces, then stop this add-in.".format(
+                        _stage_number, _log_path
+                    ))
+            if (
+                _context_observer is not None and _pending is None
+                and _context_observer.target_document == started_record["target_document"]
+            ):
+                _begin_recheck(started_record)
     except Exception:
         _stop_rechecks()
         failure = {
@@ -455,7 +535,7 @@ def _run(context, stop_test_mode=False):
                 _write_record(failure)
             except Exception:
                 failure["log_error"] = traceback.format_exc()
-        message = "Stage 2 startup failed:\n" + json.dumps(failure, indent=2)
+        message = "Stage {} startup failed:\n".format(_stage_number) + json.dumps(failure, indent=2)
         _report_error(message)
         _notify(message)
 
@@ -477,11 +557,11 @@ def stop(context):
         except Exception:
             errors.append({"log_error": traceback.format_exc()})
     if errors:
-        message = "Stage 2 stop failed:\n" + json.dumps(errors, indent=2)
+        message = "Stage {} stop failed:\n".format(_stage_number) + json.dumps(errors, indent=2)
         _report_error(message)
         _notify(message)
     else:
         _snapshot_module = None
-        _notify("Stage 2 stopped; all handlers removed.\nLog: {}".format(
-            _log_path or "No session started"
+        _notify("Stage {} stopped; all handlers removed.\nLog: {}".format(
+            _stage_number, _log_path or "No session started"
         ))

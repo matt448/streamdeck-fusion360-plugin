@@ -106,6 +106,19 @@ The context recheck experiment verified main-thread snapshots, **not command
 execution scheduled from a network request**. That dispatch path still needs a
 bounded Fusion-controlled execution test, including document changes between
 request and execution, before a REST/WebSocket adapter can call Autodesk APIs.
+Workspace/product compatibility alone cannot identify the intended document
+among two documents of the same type. [Stage 6](stage-6.md) investigates an
+identity-aware follow-up; until verified, Stage 2 settlement is not sufficient
+to enable document-sensitive actions or profiles.
+
+For future dispatch, document activation/deactivation/closure notifications
+must invalidate the current transition generation and cancel every queued,
+not-yet-started command, even when the destination identity is unknown. Queued
+callbacks must recheck their captured generation before execution. This
+cancellation barrier prevents a request queued for one document from running
+after a switch; it does not cancel an already executing command or establish
+which Board an API reference belongs to. Keep actions unavailable until a
+fresh, compatible context is settled.
 
 Release gates remain: compatibility beyond the tested build/OS, real command
 failure/rollback behavior, unattended UPDATE interaction, no-document state,
