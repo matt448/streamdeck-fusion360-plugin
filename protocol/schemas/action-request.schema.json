@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fusiondeck.local/protocol/schemas/action-request.schema.json",
+  "title": "Fusion Deck action request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "protocol_version",
+    "request_id",
+    "action",
+    "session_id",
+    "transition_id",
+    "document_id",
+    "generation"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": 1
+    },
+    "request_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "action": {
+      "const": "ratsnest"
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "transition_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "document_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

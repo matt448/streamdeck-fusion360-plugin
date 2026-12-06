@@ -31,6 +31,8 @@ _initial_delay_seconds = RECHECK_INTERVAL_SECONDS
 _timeout_seconds = RECHECK_TIMEOUT_SECONDS
 _context_observer = None
 _stage_number = 2
+_record_callback = None
+_show_notifications = True
 
 # These workspace/product pairs were observed on Fusion 2707.1.23.
 _COMPATIBILITY = {
@@ -55,6 +57,14 @@ def _write_record(record):
             record["session_id"] = _context_observer.session_id
         with open(_log_path, "a", encoding="utf-8") as log_file:
             log_file.write(json.dumps(record, ensure_ascii=True) + "\n")
+        if _record_callback is not None:
+            try:
+                _record_callback(record.copy())
+            except Exception:
+                sys.stderr.write(
+                    "Stage {} record callback failed:\n".format(_stage_number)
+                    + traceback.format_exc()
+                )
 
 
 def _capture_snapshot(app):
@@ -415,22 +425,29 @@ def _remove_handlers():
 
 
 def _notify(message):
+    if not _show_notifications:
+        return
     try:
         adsk.core.Application.get().userInterface.messageBox(message)
     except Exception:
         _report_error(message + "\nCould not display message:\n" + traceback.format_exc())
 
 
-def _run(context, stop_test_mode=False, context_observer=None):
+def _run(
+    context, stop_test_mode=False, context_observer=None,
+    record_callback=None, show_notifications=True,
+):
     global _snapshot_module, _log_path, _sequence, _running, _main_thread_id, _custom_event_id
     global _initial_delay_seconds, _timeout_seconds
-    global _context_observer, _stage_number
+    global _context_observer, _stage_number, _record_callback, _show_notifications
     if handlers or _custom_event_id is not None:
         _notify("Stage {} still has registered handlers. Stop it before running again.".format(
             _stage_number
         ))
-        return
+        return False
     _context_observer = context_observer
+    _record_callback = record_callback
+    _show_notifications = show_notifications
     _stage_number = 6 if context_observer is not None else 2
     _log_path = None
     _sequence = 0
@@ -445,11 +462,16 @@ def _run(context, stop_test_mode=False, context_observer=None):
         directory = os.path.join(tempfile.gettempdir(), "FusionDeck", "logs")
         os.makedirs(directory, exist_ok=True)
         timestamp = datetime.datetime.now(datetime.timezone.utc)
+        timestamp_text = timestamp.strftime("%Y%m%dT%H%M%S%fZ")
+        filename = "stage-{}-{}.jsonl".format(_stage_number, timestamp_text)
         _log_path = os.path.join(
-            directory, "stage-{}-{}.jsonl".format(
-                _stage_number, timestamp.strftime("%Y%m%dT%H%M%S%fZ")
-            )
+            directory, filename
         )
+        if os.path.exists(_log_path):
+            filename = "stage-{}-{}-{}.jsonl".format(
+                _stage_number, timestamp_text, uuid.uuid4().hex
+            )
+            _log_path = os.path.join(directory, filename)
         script_path = os.path.join(
             os.path.dirname(__file__), "..", "..", "stage1",
             "Stage1Snapshot", "Stage1Snapshot.py"
@@ -523,6 +545,7 @@ def _run(context, stop_test_mode=False, context_observer=None):
                 and _context_observer.target_document == started_record["target_document"]
             ):
                 _begin_recheck(started_record)
+        return True
     except Exception:
         _stop_rechecks()
         failure = {
@@ -538,6 +561,7 @@ def _run(context, stop_test_mode=False, context_observer=None):
         message = "Stage {} startup failed:\n".format(_stage_number) + json.dumps(failure, indent=2)
         _report_error(message)
         _notify(message)
+        return False
 
 
 def run(context):
@@ -546,6 +570,7 @@ def run(context):
 
 def stop(context):
     global _snapshot_module
+    global _record_callback
     _stop_rechecks()
     errors = _remove_handlers() + _unregister_custom_event()
     if _log_path is not None:
@@ -565,3 +590,4 @@ def stop(context):
         _notify("Stage {} stopped; all handlers removed.\nLog: {}".format(
             _stage_number, _log_path or "No session started"
         ))
+    _record_callback = None
