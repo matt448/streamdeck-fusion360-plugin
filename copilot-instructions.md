@@ -65,9 +65,11 @@ These signatures and capabilities are documented as of December 2026; validate t
 | Execute non-interactive Electronics commands | On a `Board`, `Schematic`, or `Library` (an `EcadDrawing`): `createCommandInput()`, `EcadCommandInput.add()` / `addRange()`, then `executeCommands(input)` | Verified, Electronics API is preview |
 | Inspect command outcome | `EcadCommandBatchResult.success`, `rolledBack`, `commandResults`, and `messages`; configure `stopOnError` and `rollbackOnError` deliberately | Verified |
 | `RATSNEST` command | Autodesk's Electronics command reference documents `RATSNEST` for shortest airwires/polygon calculation | Verified command syntax; test only on a disposable board |
-| `UPDATE` command | A bare `UPDATE` command has not been verified in the current public command/API documentation reviewed for this project | Unverified — do not promise or ship it |
+| `UPDATE` command | `UPDATE;` is documented for all-library updates and tested manually and through a Board command batch; bare `UPDATE` opens library selection | Tested-but-limited: single-library cosmetic footprint update; unattended interaction and rollback behavior unverified |
 
 Important: the Electronics API is currently documented as **preview**. The public API supports reading/navigating the ECAD model, property setters for many existing objects, and batched native Electronics commands; it is not a blanket guarantee that every interactive Electronics operation is scriptable or safe without input.
+
+Documentation-level facts above are not installed-build verification of every context or operation. The [Stage 5 capability decision](docs/stage-5.md) records the actual tested scope and integration limits from Stages 0-4.
 
 ## Staged, independent Fusion proof of concept
 
@@ -97,7 +99,7 @@ Classify conservatively:
 
 Do not infer PCB versus schematic from a localized workspace name alone.
 
-The supplied mechanical fixture reported `adsk::fusion::Design` in `FusionSolidEnvironment` on Fusion build 2707.1.23, but the mechanical cast and classifier still need to be implemented and tested in Fusion. Capture snapshots in mechanical Design, schematic, and PCB contexts; also check no active document and any other relevant workspaces. Verify the cast and its results rather than relying on the recorded workspace ID alone. Record build, results, and errors in `docs/`.
+The supplied mechanical fixture reported `adsk::fusion::Design` in `FusionSolidEnvironment` on Fusion build 2707.1.23. The Design cast and classifier were implemented and verified alongside schematic and PCB snapshots; see `docs/stage-1.md`. No-document and additional contexts remain unverified in Fusion. For further validation, verify casts and their results rather than relying on workspace IDs alone, and record build, results, and errors in `docs/`.
 
 Treat active sketch detection as a separate, unverified capability: a Design product alone does not establish whether a sketch is being edited. Investigate and test an appropriate documented signal before classifying sketch mode.
 
@@ -153,6 +155,8 @@ Summarize each candidate feature in a capability matrix with: user intent, activ
 
 Only promote a feature to later architecture after it has a reproducible real-Fusion result and a failure mode that can be communicated to the Stream Deck side.
 
+Completed decision: [docs/stage-5.md](docs/stage-5.md). Eligible fixed-command prototypes are distinct from production or unattended support; unverified data reads and switching actions remain unavailable.
+
 ## Later phases — only after the proof of concept
 
 1. Define versioned local contracts in `protocol/` first. Include request IDs, response/error shapes, context snapshot schema, capability reporting, and a protocol version. Do not invent endpoints without a proven Fusion-side action.
@@ -168,5 +172,6 @@ Only promote a feature to later architecture after it has a reproducible real-Fu
 - [User-interface workspace events](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_UserInterface.htm)
 - [Workspace object](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/core_Workspace.htm)
 - [Electronics `RATSNEST` reference](https://help.autodesk.com/cloudhelp/ENU/Fusion-ECAD/files/ECD-CLI-R.htm)
+- [Electronics `UPDATE` reference](https://help.autodesk.com/cloudhelp/ENU/Fusion-ECAD/files/ECD-CLI-U.htm#update)
 
 When documentation conflicts with installed behavior, preserve the observation, report the discrepancy, and treat the installed behavior as the immediate compatibility constraint.
