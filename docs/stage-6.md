@@ -101,8 +101,11 @@ ordinary Stage 2 runs retain their original behavior and timing.
 - Stage 2's observed False queue-return discrepancy is preserved: wait for
   actual guarded main-thread callback delivery within the deadline, not a
   success-shaped interpretation of the queue return.
-- New command-created/terminated observations request bounded checks.
-  commandStarting cancels pending work. This is an investigation of event
+- Command-starting/created/terminated observations request bounded checks,
+  superseding earlier pending work. The commandStarting recheck was added
+  after the Stage 9 command-line focus experiment on 2026-12-06: that action
+  emitted no created/terminated event, leaving context transitioning under
+  the original cancellation-only behavior. This is an investigation of event
   coverage, not proof that these events notify every sketch entry/exit.
 - Session-bound extra handlers and transition guards reject old callbacks
   after supersession, closure, stop, or restart. Failed handler removals retain

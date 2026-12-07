@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import {
   isActionResult, isReady, isSnapshot, sameContext, StateStore,
-  type ActionResult,
+  type ActionResult, type Snapshot,
 } from "./protocol.ts";
 
 export interface Log {
@@ -13,6 +13,14 @@ export interface Log {
 }
 
 export class OutcomeUnknown extends Error {}
+
+export class StateRefreshError extends Error {
+  readonly transient: boolean;
+  constructor(message: string, transient: boolean) {
+    super(message);
+    this.transient = transient;
+  }
+}
 
 export class FusionConnection {
   readonly state = new StateStore();
@@ -159,7 +167,7 @@ export class FusionConnection {
   async execute(requestId: string): Promise<ActionResult> {
     const current = this.state.snapshot;
     const revision = this.revision;
-    if (!current || !isReady(current)) throw new Error("No fresh settled test-pcb context");
+    if (!current || !isReady(current)) throw new Error("No fresh settled PCB context");
     const response = await fetch(`${this.base}/v1/state`, {
       headers: this.headers(), signal: AbortSignal.timeout(this.timeoutMs), redirect: "error",
     });
@@ -190,6 +198,26 @@ export class FusionConnection {
     } catch (error) {
       throw new OutcomeUnknown(`Outcome unknown for ${requestId}; no retry: ${error instanceof Error ? error.message : "request failed"}`);
     }
+  }
+
+  async refresh(signal: AbortSignal): Promise<Snapshot> {
+    if (!this.token) throw new StateRefreshError("No authenticated Fusion connection is available yet", true);
+    let response: Response;
+    try {
+      response = await fetch(`${this.base}/v1/state`, {
+        headers: this.headers(), signal, redirect: "error",
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new StateRefreshError(`Fusion state refresh failed: ${error instanceof Error ? error.message : "network error"}`, true);
+    }
+    if (!response.ok) {
+      throw new StateRefreshError(`Fusion state refresh failed: HTTP ${response.status}`,
+        response.status === 408 || response.status === 429 || response.status >= 500);
+    }
+    const value: unknown = await response.json();
+    if (!isSnapshot(value)) throw new StateRefreshError("Invalid or incompatible Fusion state refresh", false);
+    return value;
   }
 
   async getResult(requestId: string, signal = AbortSignal.timeout(this.timeoutMs)): Promise<ActionResult> {

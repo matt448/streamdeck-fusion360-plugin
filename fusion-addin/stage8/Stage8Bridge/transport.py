@@ -104,7 +104,6 @@ class BridgeState:
         ratsnest_available = (
             context_state == "settled"
             and snapshot.get("classification") == "pcb"
-            and snapshot.get("document_name") == "test-pcb"
             and identities_match
             and not snapshot.get("errors")
         )
@@ -116,8 +115,6 @@ class BridgeState:
             ratsnest_reason = "Document identity is not verified"
         elif snapshot.get("classification") != "pcb":
             ratsnest_reason = "RATSNEST is only available in a PCB context"
-        elif snapshot.get("document_name") != "test-pcb":
-            ratsnest_reason = "Only the disposable test-pcb fixture is enabled"
         else:
             ratsnest_reason = "Context snapshot contains errors"
         state = {

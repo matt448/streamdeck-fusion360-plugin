@@ -27,6 +27,9 @@ class ContextTests(unittest.TestCase):
         electronics.BoardDocument = SimpleNamespace(
             cast=lambda document: document if hasattr(document, "board") else None
         )
+        electronics.SchematicDocument = SimpleNamespace(
+            cast=lambda document: document if hasattr(document, "schematic") else None
+        )
         for name, kind in (
             ("Board", "pcb"), ("Schematic", "schematic"),
             ("Library", "library"), ("EcadDesign", "ecad_design"),
@@ -182,6 +185,58 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(ownership["document_board_object_type"],
                          "adsk::electron::Board")
 
+    def test_schematic_identity_comes_from_active_document_when_parent_getter_fails(self):
+        class SchematicProduct:
+            kind = "schematic"
+            objectType = "adsk::electron::Schematic"
+            isValid = True
+
+            @property
+            def parentDocument(self):
+                raise RuntimeError("2 : InternalValidationError : adapter")
+
+        self.set_active(self.first, "schematic")
+        self.app.activeProduct = SchematicProduct()
+        for document in (self.first, self.second):
+            document.objectType = "adsk::electron::SchematicDocument"
+            document.schematic = SimpleNamespace(
+                objectType="adsk::electron::Schematic", isValid=True
+            )
+        self.start()
+        self.engine._recheck(self.engine._pending["id"])
+        self.assertEqual(self.records()[-1]["outcome"], "settled")
+        token = self.activate_document(self.second)
+        self.engine._recheck(token)
+        self.assertIsNotNone(self.engine._pending)
+        self.app.activeDocument = self.second
+        self.engine._recheck(token)
+        result = self.records()[-1]
+        self.assertEqual(result["outcome"], "settled")
+        self.assertEqual(result["target_document"], "second")
+        self.assertEqual(result["snapshot"]["errors"], [])
+        self.assertEqual(
+            result["snapshot"]["product_document_identity"]["source"],
+            "active_document_schematic",
+        )
+
+    def test_missing_or_invalid_document_schematic_cannot_establish_identity(self):
+        self.set_active(self.first, "schematic")
+        observer = self.context.ContextObserver()
+        for schematic in (None, SimpleNamespace(isValid=False)):
+            with self.subTest(schematic=schematic):
+                self.first.objectType = "adsk::electron::SchematicDocument"
+                self.first.schematic = schematic
+                snapshot = {"classification": "schematic", "errors": []}
+                observer.enrich_snapshot(self.app, snapshot)
+                self.assertEqual(snapshot["product_document_identity"]["status"], "unknown")
+                self.assertEqual(snapshot["errors"][0]["operation"], "document_identity")
+                self.assertFalse(observer.compatible(snapshot, self.first.creationId))
+        del self.first.schematic
+        snapshot = {"classification": "schematic", "errors": []}
+        observer.enrich_snapshot(self.app, snapshot)
+        self.assertEqual(snapshot["product_document_identity"]["status"], "mismatch")
+        self.assertFalse(observer.compatible(snapshot, self.first.creationId))
+
     def test_missing_or_invalid_concrete_cast_leaves_product_identity_unknown(self):
         self.set_active(self.first, "pcb")
         observer = self.context.ContextObserver()
@@ -304,6 +359,51 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(self.records()[-1]["target_document"], "second")
         self.assertEqual(self.records()[-1]["outcome"], "settled")
 
+    def test_closed_old_document_rechecks_the_newly_activated_document(self):
+        self.start()
+        self.engine._recheck(self.engine._pending["id"])
+        self.events["documentClosing"].fire(SimpleNamespace(document=self.first))
+        old = self.activate_document(self.second)
+        self.set_active(self.second)
+        self.set_documents(self.second)
+        self.events["documentClosed"].fire(SimpleNamespace(document=self.first))
+        current = self.engine._pending["id"]
+        self.assertNotEqual(current, old)
+        self.engine._recheck(old)
+        self.assertEqual(self.engine._pending["id"], current)
+        self.engine._recheck(current)
+        result = self.records()[-1]
+        self.assertEqual(result["outcome"], "settled")
+        self.assertEqual(result["target_document"], "second")
+        self.assertEqual(result["snapshot"]["document_identity"]["creation_id"], "second")
+
+    def test_closed_target_or_missing_closed_identity_cannot_restore_context(self):
+        for closed in ("target", "missing", "invalid"):
+            with self.subTest(closed=closed):
+                self.start()
+                self.engine._recheck(self.engine._pending["id"])
+                document = {
+                    "target": self.first,
+                    "missing": None,
+                    "invalid": SimpleNamespace(isValid=False),
+                }[closed]
+                self.events["documentClosed"].fire(SimpleNamespace(document=document))
+                self.assertIsNone(self.engine._pending)
+                self.assertEqual(self.records()[-1]["outcome"], "failed")
+                self.assertIsNone(self.context._engine._context_observer.target_document)
+                self.context.stop({})
+                self.context._engine = self.engine
+
+    def test_closed_old_document_cannot_recover_ambiguous_target(self):
+        self.start()
+        self.engine._recheck(self.engine._pending["id"])
+        self.second.creationId = self.first.creationId
+        unrelated = SimpleNamespace(creationId="closed", name="closed", isValid=True)
+        self.events["documentClosed"].fire(SimpleNamespace(document=unrelated))
+        self.assertIsNone(self.engine._pending)
+        self.assertEqual(self.records()[-1]["outcome"], "failed")
+        self.assertIsNone(self.context._engine._context_observer.target_document)
+
     def test_identity_mismatch_ends_at_attempt_or_elapsed_limit(self):
         self.start()
         token = self.activate_document(self.second)
@@ -341,6 +441,102 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(self.engine._pending["id"], current)
         self.context.stop({})
         self.assertFalse(self.engine.handlers)
+
+    def test_command_start_without_created_or_terminated_event_settles(self):
+        self.set_active(self.first, "pcb")
+        self.start()
+        self.engine._recheck(self.engine._pending["id"])
+        self.events["commandStarting"].fire(
+            SimpleNamespace(commandId="Electron::FocusEagleCommandLine")
+        )
+        self.assertIsNotNone(self.engine._pending)
+        self.engine._recheck(self.engine._pending["id"])
+        result = self.records()[-1]
+        self.assertEqual(result["outcome"], "settled")
+        self.assertEqual(result["target_document"], "first")
+        self.assertEqual(result["snapshot"]["classification"], "pcb")
+
+    def test_new_document_supersedes_command_start_recheck(self):
+        self.start()
+        self.engine._recheck(self.engine._pending["id"])
+        self.events["commandStarting"].fire(SimpleNamespace(commandId="focus-command-line"))
+        self.assertIsNotNone(self.engine._pending)
+        old = self.engine._pending["id"]
+        current = self.activate_document(self.second)
+        self.engine._recheck(old)
+        self.assertEqual(self.engine._pending["id"], current)
+        self.set_active(self.second)
+        self.engine._recheck(current)
+        self.assertEqual(self.records()[-1]["outcome"], "settled")
+        self.assertEqual(self.records()[-1]["target_document"], "second")
+
+    def test_late_command_callback_starts_one_fresh_bounded_recheck(self):
+        self.set_active(self.first, "pcb")
+        self.start()
+        self.engine._recheck(self.engine._pending["id"])
+        self.events["commandTerminated"].fire(
+            SimpleNamespace(commandId="NewDocumentCommand", terminationReason=0)
+        )
+        old = self.engine._pending["id"]
+        self.engine._queue_recheck(self.app, self.engine._custom_event_id, old)
+        self.now += self.engine.RECHECK_TIMEOUT_SECONDS
+        self.engine._expire(old)
+        self.assertEqual(self.records()[-1]["outcome"], "timed_out")
+        self.engine._recheck(old)
+        current = self.engine._pending["id"]
+        self.assertNotEqual(current, old)
+        self.assertEqual(self.records()[-1]["kind"], "recheck_started")
+        self.engine._recheck(current)
+        self.assertEqual(self.records()[-1]["outcome"], "settled")
+        self.assertEqual(self.records()[-1]["target_document"], "first")
+
+    def test_late_command_callback_cannot_outlive_a_new_transition_or_stop(self):
+        for action in ("transition", "stop"):
+            with self.subTest(action=action):
+                self.start()
+                self.engine._recheck(self.engine._pending["id"])
+                self.events["commandTerminated"].fire(
+                    SimpleNamespace(commandId="NewDocumentCommand", terminationReason=0)
+                )
+                old = self.engine._pending["id"]
+                self.engine._queue_recheck(self.app, self.engine._custom_event_id, old)
+                self.now += self.engine.RECHECK_TIMEOUT_SECONDS
+                self.engine._expire(old)
+                if action == "transition":
+                    current = self.activate_document(self.second)
+                else:
+                    self.context.stop({})
+                    current = None
+                with patch.object(self.engine, "_capture_snapshot") as capture:
+                    self.engine._recheck(old)
+                    capture.assert_not_called()
+                self.assertEqual(
+                    self.engine._pending["id"] if self.engine._pending else None, current
+                )
+                if action == "transition":
+                    self.context.stop({})
+                self.context._engine = self.engine
+
+    def test_late_recovery_cannot_settle_a_changed_document_or_repeat(self):
+        self.start()
+        self.engine._recheck(self.engine._pending["id"])
+        self.events["commandTerminated"].fire(
+            SimpleNamespace(commandId="NewDocumentCommand", terminationReason=0)
+        )
+        old = self.engine._pending["id"]
+        self.engine._queue_recheck(self.app, self.engine._custom_event_id, old)
+        self.now += self.engine.RECHECK_TIMEOUT_SECONDS
+        self.engine._expire(old)
+        self.engine._recheck(old)
+        recovery = self.engine._pending["id"]
+        self.set_active(self.second)
+        self.engine._recheck(recovery)
+        self.assertEqual(self.engine._pending["id"], recovery)
+        self.engine._queue_recheck(self.app, self.engine._custom_event_id, recovery)
+        self.now += self.engine.RECHECK_TIMEOUT_SECONDS
+        self.engine._expire(recovery)
+        self.engine._recheck(recovery)
+        self.assertIsNone(self.engine._pending)
 
     def test_sketch_cast_entry_exit_is_logged_without_promoting_switching(self):
         self.start()

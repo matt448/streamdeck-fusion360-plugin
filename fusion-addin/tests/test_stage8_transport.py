@@ -144,7 +144,6 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status, 202)
         self.assertEqual(len(self.submissions), 1)
-
         conflicting = {**body, "generation": 5}
         response = await self.client.post(
             "/v1/actions", headers=self.headers, json=conflicting
@@ -157,6 +156,27 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         stored = await response.json()
         self.assertEqual(response.status, 200)
         self.assertEqual(stored["status"], "queued")
+
+    async def test_other_pcb_names_allow_guarded_action_submission(self):
+        other = pcb_snapshot()
+        other["document_name"] = "another-pcb"
+        self.state.update_context("settled", other, "transition-2", 5)
+        self.assertTrue(self.state.snapshot()["capabilities"]["ratsnest"]["available"])
+        response = await self.client.post(
+            "/v1/actions", headers=self.headers,
+            json=self.action_body(transition_id="transition-2", generation=5),
+        )
+        self.assertEqual(response.status, 202)
+        self.assertEqual(len(self.submissions), 1)
+        other["product_document_identity"]["creation_id"] = "different-pcb"
+        self.state.update_context("settled", other, "transition-3", 6)
+        self.assertFalse(self.state.snapshot()["capabilities"]["ratsnest"]["available"])
+        response = await self.client.post(
+            "/v1/actions", headers=self.headers,
+            json=self.action_body(transition_id="transition-3", generation=6),
+        )
+        self.assertEqual(response.status, 409)
+        self.assertEqual(len(self.submissions), 1)
 
     async def test_stale_and_invalid_requests_never_reach_fusion_dispatch(self):
         body = self.action_body(generation=5)

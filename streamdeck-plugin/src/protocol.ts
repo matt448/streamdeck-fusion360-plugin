@@ -69,7 +69,6 @@ export function isReady(snapshot: Snapshot | null): boolean {
     snapshot?.context_state === "settled" &&
     snapshot.capabilities.ratsnest.available &&
     context?.classification === "pcb" &&
-    context.document_name === "test-pcb" &&
     context.document_id &&
     context.identity_status === "unique" &&
     context.product_document_identity.status === "unique" &&

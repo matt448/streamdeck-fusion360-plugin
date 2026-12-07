@@ -2,9 +2,9 @@
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "UUID": "com.matt448.fusion-deck",
   "Name": "Fusion Deck",
-  "Version": "0.9.0.0",
+  "Version": "0.10.5.0",
   "Author": "matt448",
-  "Description": "Early personal-project bridge to Autodesk Fusion. RATSNEST on the disposable test-pcb fixture only.",
+  "Description": "Early personal-project bridge to Autodesk Fusion. Guarded PCB RATSNEST and opt-in context profiles for MK.2.",
   "Category": "Fusion Deck",
   "CategoryIcon": "imgs/category",
   "Icon": "imgs/plugin",
@@ -23,12 +23,62 @@
     }
   ],
   "URL": "https://github.com/matt448/streamdeck-fusion360-plugin",
+  "Profiles": [
+    {
+      "Name": "profiles/Fusion",
+      "DeviceType": 0,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": true,
+      "AutoInstall": true
+    },
+    {
+      "Name": "profiles/Fusion-PCB",
+      "DeviceType": 0,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": true,
+      "AutoInstall": true
+    },
+    {
+      "Name": "profiles/Fusion-Schematic",
+      "DeviceType": 0,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": true,
+      "AutoInstall": true
+    },
+    {
+      "Name": "profiles/Fusion-Mechanical",
+      "DeviceType": 0,
+      "Readonly": false,
+      "DontAutoSwitchWhenInstalled": true,
+      "AutoInstall": true
+    }
+  ],
   "Actions": [
+    {
+      "UUID": "com.matt448.fusion-deck.profiles",
+      "Name": "Automatic Profiles",
+      "Icon": "imgs/action",
+      "Tooltip": "Toggle automatic context profiles on this MK.2. Keep the control key in each bundled profile.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "SupportedInMultiActions": false,
+      "States": [
+        {
+          "Image": "imgs/auto-key",
+          "Title": "AUTO\nOFF",
+          "TitleAlignment": "middle",
+          "FontSize": 11,
+          "TitleColor": "#FFFFFF"
+        }
+      ]
+    },
     {
       "UUID": "com.matt448.fusion-deck.ratsnest",
       "Name": "RATSNEST",
       "Icon": "imgs/action",
-      "Tooltip": "Run RATSNEST once on a settled test-pcb. Fusion must be running the Stage 8 add-in.",
+      "Tooltip": "Run RATSNEST once on a settled PCB. Fusion must be running the Stage 8 add-in.",
       "Controllers": [
         "Keypad"
       ],

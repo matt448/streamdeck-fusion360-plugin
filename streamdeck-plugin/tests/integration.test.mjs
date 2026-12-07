@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { WebSocketServer } from "ws";
-import { FusionConnection } from "../src/connection.ts";
+import { FusionConnection, StateRefreshError } from "../src/connection.ts";
 import { RatsnestController } from "../src/controller.ts";
 import { StateStore, isReady } from "../src/protocol.ts";
 
@@ -133,8 +133,29 @@ test("initial full state, conservative readiness, duplicate suppression and sequ
   assert.throws(() => store.accept({ ...snapshot(), type: "state", seq: 3 }), /sequence gap/);
   assert.throws(() => store.accept({ ...snapshot(), type: "state", seq: 2, session_id: "other" }), /session changed/);
   assert.throws(() => store.accept(snapshot({ protocol_version: 2 })), /incompatible/);
-  assert.equal(isReady(snapshot({ context: { ...snapshot().context, document_name: "production-pcb" } })), false);
+  assert.equal(isReady(snapshot({ context: { ...snapshot().context, document_name: "another-pcb" } })), true);
   assert.equal(isReady(snapshot({ context: { ...snapshot().context, product_document_identity: {} } })), false);
+});
+
+test("read-only profile refresh uses authentication and validates response schema", async (t) => {
+  const f = await fixture(t);
+  const state = await f.connection.refresh(AbortSignal.timeout(500));
+  assert.equal(state.context.classification, "pcb");
+  assert.equal(f.posts.length, 0);
+  f.setState(snapshot({ protocol_version: 2 }));
+  await assert.rejects(f.connection.refresh(AbortSignal.timeout(500)), (error) =>
+    error instanceof StateRefreshError && !error.transient);
+});
+
+test("profile refresh classifies HTTP retryable failures without submitting actions", async (t) => {
+  let status = 503;
+  const f = await fixture(t, { onState: (reply) => reply(status, {}) });
+  await assert.rejects(f.connection.refresh(AbortSignal.timeout(500)), (error) =>
+    error instanceof StateRefreshError && error.transient);
+  status = 401;
+  await assert.rejects(f.connection.refresh(AbortSignal.timeout(500)), (error) =>
+    error instanceof StateRefreshError && !error.transient);
+  assert.equal(f.posts.length, 0);
 });
 
 test("ready button submits exactly one guarded action and reports success", async (t) => {
@@ -145,6 +166,16 @@ test("ready button submits exactly one guarded action and reports success", asyn
   assert.equal(f.posts[0].session_id, "session-one");
   assert.equal(f.posts[0].document_id, "pcb-one");
   assert.equal(f.controller.view().kind, "success");
+});
+
+test("ready button submits for another verified PCB name", async (t) => {
+  const f = await fixture(t);
+  f.update({ seq: 2, context: { ...snapshot().context, document_name: "another-pcb" } });
+  await until(() => f.connection.state.snapshot?.seq === 2);
+  assert.equal(f.controller.view().kind, "ready");
+  await f.controller.press();
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.posts[0].document_id, "pcb-one");
 });
 
 test("transitioning and unsupported contexts reject presses without a POST", async (t) => {

@@ -203,6 +203,16 @@ class Stage7AddinTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertTrue(results[0]["execution"]["batch"]["success"])
 
+    def test_context_reader_accepts_other_board_names_but_standalone_stays_fixture_only(self):
+        self.document.name = "another-pcb"
+        context = self.module._current_context()
+        self.assertEqual(context["document_id"], "pcb-a")
+        self.assertEqual(context["document_name"], "another-pcb")
+        self.module.run({})
+        self.assertFalse(self.queued)
+        self.assertFalse(self.board.executed)
+        self.assertIn("test-pcb", self.records()[-1]["error"])
+
     def test_document_switch_cancels_before_custom_event_callback(self):
         self.module.run({})
         self.events["documentActivating"].fire(SimpleNamespace(document=None))

@@ -233,6 +233,46 @@ class BridgeTests(unittest.TestCase):
             for line in Path(self.module._log_path).read_text().splitlines()
         ]
 
+    def test_timed_out_context_stays_unavailable_until_fresh_recovery_settles(self):
+        self.module.run({})
+        callback = self.stage2.record_callback
+        callback({"kind": "event", "event": "commandTerminated", "snapshot": self.snapshot})
+        callback({"kind": "recheck_started", "transition_id": "timed-out"})
+        callback({
+            "kind": "recheck_result", "transition_id": "timed-out",
+            "outcome": "timed_out", "reason": "Fusion did not become idle",
+        })
+        state = self.module._state.snapshot()
+        self.assertEqual(state["context_state"], "unknown")
+        self.assertFalse(state["capabilities"]["ratsnest"]["available"])
+        callback({"kind": "recheck_started", "transition_id": "fresh-recovery"})
+        state = self.module._state.snapshot()
+        self.assertEqual(state["context_state"], "transitioning")
+        self.assertFalse(state["capabilities"]["ratsnest"]["available"])
+        callback({
+            "kind": "recheck_result", "transition_id": "fresh-recovery",
+            "outcome": "settled", "snapshot": self.snapshot,
+        })
+        state = self.module._state.snapshot()
+        self.assertEqual(state["context_state"], "settled")
+        self.assertTrue(state["capabilities"]["ratsnest"]["available"])
+
+    def test_another_board_name_can_dispatch_guarded_ratsnest(self):
+        self.snapshot["document_name"] = "another-pcb"
+        self.module.run({})
+        state = self.module._state.snapshot()
+        self.assertTrue(state["capabilities"]["ratsnest"]["available"])
+        request = {
+            "request_id": str(uuid.uuid4()), "action": "ratsnest",
+            "session_id": state["session_id"], "transition_id": state["transition_id"],
+            "document_id": state["context"]["document_id"], "generation": state["generation"],
+        }
+        self.module._requests.reserve(request)
+        self.assertEqual(self.server.submit_action(request)["status"], "queued")
+        event_id, request_id = self.queued[0]
+        self.custom_events[event_id].fire(SimpleNamespace(additionalInfo=request_id))
+        self.assertEqual(self.executed, ["fake-board"])
+
     def test_settled_context_accepts_only_guarded_action_and_stops_cleanly(self):
         self.module.run({})
         self.assertTrue(self.server.started)
