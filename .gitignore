@@ -14,6 +14,7 @@ streamdeck-plugin/*.sdPlugin/bin/
 streamdeck-plugin/*.sdPlugin/logs/
 streamdeck-plugin/*.sdPlugin/LICENSE
 streamdeck-plugin/*.sdPlugin/THIRD_PARTY_LICENSES.txt
+streamdeck-plugin/*.sdPlugin/profiles/
 
 # Operating system files
 .DS_Store

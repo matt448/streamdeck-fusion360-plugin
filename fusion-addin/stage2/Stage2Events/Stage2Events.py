@@ -27,6 +27,7 @@ _running = False
 _main_thread_id = None
 _custom_event_id = None
 _pending = None
+_late_recovery = None
 _initial_delay_seconds = RECHECK_INTERVAL_SECONDS
 _timeout_seconds = RECHECK_TIMEOUT_SECONDS
 _context_observer = None
@@ -96,11 +97,18 @@ def _compatible(snapshot, target, document_target=None):
 
 
 def _finish(outcome, reason):
-    global _pending
+    global _pending, _late_recovery
     if _pending is None:
         return
     pending = _pending
     _pending = None
+    if outcome == "timed_out" and pending["late_recovery"] and pending["queued"] and pending["attempts"] == 0:
+        _late_recovery = {
+            "id": pending["id"],
+            "sequence": pending["trigger"],
+            "snapshot": pending["snapshot"],
+            "target_document": pending["document_target"],
+        }
     for timer in pending["timers"]:
         timer.cancel()
     record = {
@@ -142,6 +150,7 @@ def _queue_recheck(app, event_id, transition_id):
             return
         try:
             # This is the only Autodesk call permitted on the timer thread.
+            _pending["queued"] = True
             result = app.fireCustomEvent(event_id, transition_id)
             _write_record({
                 "kind": "recheck_queue_return",
@@ -173,10 +182,11 @@ def _schedule(app):
 
 
 def _begin_recheck(record):
-    global _pending
+    global _pending, _late_recovery
     with _lock:
         if not _running:
             return
+        _late_recovery = None
         _finish("superseded", "A newer activation arrived")
         snapshot = record.get("snapshot")
         workspace = snapshot["workspace"] if snapshot is not None else None
@@ -188,6 +198,8 @@ def _begin_recheck(record):
             "target": (workspace["id"], workspace["productType"]) if workspace else None,
             "document_target": record.get("target_document"),
             "snapshot": snapshot,
+            "late_recovery": record.get("event") == "commandTerminated",
+            "queued": False,
             "timers": [],
             "initial_delay_seconds": _initial_delay_seconds,
             "timeout_seconds": _timeout_seconds,
@@ -222,15 +234,38 @@ def _begin_recheck(record):
             _finish("failed", "Could not schedule recheck:\n" + traceback.format_exc())
 
 
+def _recover_late_callback(transition_id):
+    global _late_recovery
+    if _late_recovery is None or _late_recovery["id"] != transition_id:
+        return
+    record = _late_recovery
+    _late_recovery = None
+    if threading.get_ident() != _main_thread_id:
+        sys.stderr.write("Stage {} late callback did not run on the main thread\n".format(_stage_number))
+        return
+    _write_record({
+        "kind": "recheck_late_callback",
+        "transition_id": transition_id,
+        "reason": "Timed-out command callback delivered; starting one fresh bounded recheck",
+    })
+    _begin_recheck(record)
+
+
 def _recheck(transition_id):
     with _lock:
-        if not _running or _pending is None or _pending["id"] != transition_id:
+        if not _running:
+            return
+        if _pending is None:
+            _recover_late_callback(transition_id)
+            return
+        if _pending["id"] != transition_id:
             return
         if threading.get_ident() != _main_thread_id:
             _finish("failed", "Custom event did not execute on the add-in's main thread")
             return
         if time.monotonic() - _pending["started"] >= _pending["timeout_seconds"]:
             _finish("timed_out", "Elapsed-time limit reached before callback")
+            _recover_late_callback(transition_id)
             return
         try:
             _pending["attempts"] += 1
@@ -281,16 +316,19 @@ def _report_error(message):
 
 
 def _observe(event_name, args=None):
+    global _late_recovery
     if not _running:
         return
     if _context_observer is not None and threading.get_ident() != _main_thread_id:
         reason = "Observation callback did not execute on the add-in's main thread"
         sys.stderr.write("Stage {}: {}\n".format(_stage_number, reason))
         with _lock:
+            _late_recovery = None
             _finish("failed", reason)
         return
-    if event_name not in _activation_events():
-        with _lock:
+    with _lock:
+        _late_recovery = None
+        if event_name not in _activation_events():
             _finish("superseded", "Transition or closure event: " + event_name)
     record = {
         "kind": "event", "event": event_name,
@@ -386,9 +424,10 @@ class RecheckHandler(adsk.core.CustomEventHandler):
 
 
 def _stop_rechecks():
-    global _running
+    global _running, _late_recovery
     with _lock:
         _running = False
+        _late_recovery = None
         _finish("superseded", "Add-in stopped")
         if _context_observer is not None:
             _context_observer.invalidate()

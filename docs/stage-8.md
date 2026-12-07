@@ -9,8 +9,11 @@ event stream on `127.0.0.1:47653`. The Fusion API is still read and invoked
 only from Fusion's main-thread callbacks. The `aiohttp` worker owns the
 networking loop; an accepted action is queued through Fusion's
 `Application.fireCustomEvent` and then passes through the Stage 7 dispatcher.
-Only the fixed `ratsnest` action on the uniquely identified disposable
-`test-pcb` fixture is available. Arbitrary command strings are not accepted.
+Only the fixed `ratsnest` action on a settled, uniquely identified PCB is
+available. Arbitrary command strings are not accepted. The former `test-pcb`
+name restriction was removed after the original tests below; execution on
+other boards is mock-tested but not yet verified in Fusion. RATSNEST can
+recalculate airwires and polygons, so use a disposable board for validation.
 
 The versioned contracts are in [OpenAPI](../protocol/openapi.json),
 [AsyncAPI](../protocol/asyncapi.json), and [JSON Schemas](../protocol/schemas/).

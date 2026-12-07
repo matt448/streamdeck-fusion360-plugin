@@ -44,7 +44,7 @@
       "post": {
         "operationId": "submitAction",
         "summary": "Queue the fixed RATSNEST action",
-        "description": "Only the ratsnest action is accepted, and only for the current settled test-pcb context. Reusing an identical request_id is idempotent; reusing it with a different payload is a conflict.",
+        "description": "Only the ratsnest action is accepted, and only for the current settled, identity-verified PCB context. Reusing an identical request_id is idempotent; reusing it with a different payload is a conflict.",
         "requestBody": {
           "required": true,
           "content": {

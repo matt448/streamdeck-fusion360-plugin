@@ -207,15 +207,14 @@ def _on_context_record(record):
             identity = snapshot.get("document_identity") or {}
             product_identity = snapshot.get("product_document_identity") or {}
             document_id = identity.get("creation_id")
-            is_disposable_pcb = (
+            is_verified_pcb = (
                 snapshot.get("classification") == "pcb"
-                and snapshot.get("document_name") == "test-pcb"
                 and identity.get("status") == "unique"
                 and product_identity.get("status") == "unique"
                 and product_identity.get("creation_id") == document_id
                 and not snapshot.get("errors")
             )
-            _dispatcher.set_context(document_id if is_disposable_pcb else None, is_disposable_pcb)
+            _dispatcher.set_context(document_id if is_verified_pcb else None, is_verified_pcb)
             _last_snapshot = snapshot
             _state.update_context(
                 "settled", snapshot, transition_id, _dispatcher.generation, None

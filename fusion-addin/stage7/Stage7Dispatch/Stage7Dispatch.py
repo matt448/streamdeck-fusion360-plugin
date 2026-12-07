@@ -47,11 +47,9 @@ def _current_context():
     document = app.activeDocument
     if document is None or not document.isValid:
         raise RuntimeError("There is no valid active document")
-    if document.name != FIXTURE_NAME:
-        raise RuntimeError("Only the disposable '{}' document is allowed".format(FIXTURE_NAME))
     workspace = ui.activeWorkspace
     if workspace is None or (workspace.id, workspace.productType) != PCB_WORKSPACE:
-        raise RuntimeError("Activate the PCB editor for the disposable board")
+        raise RuntimeError("Activate the PCB editor")
     creation_id = document.creationId
     if not isinstance(creation_id, str) or not creation_id:
         raise RuntimeError("The active document has no usable creationId")
@@ -295,6 +293,12 @@ def run(context):
             main_thread_id=_main_thread_id,
         )
         initial_context = _current_context()
+        if initial_context["document_name"] != FIXTURE_NAME:
+            raise RuntimeError(
+                "The standalone Stage 7 experiment requires the disposable '{}' document".format(
+                    FIXTURE_NAME
+                )
+            )
         _dispatcher.set_context(initial_context["document_id"], initial_context["is_pcb"])
         _write({
             "kind": "context_ready",

@@ -47,9 +47,9 @@ export class RatsnestController {
     };
     if (!isReady(snapshot)) return {
       kind: "unavailable", title: "RATSNEST\nN/A",
-      detail: snapshot.capabilities.ratsnest.reason ?? "No verified settled test-pcb context",
+      detail: snapshot.capabilities.ratsnest.reason ?? "No verified settled PCB context",
     };
-    return this.feedback ?? { kind: "ready", title: "RATSNEST\nREADY", detail: "Settled disposable test-pcb; press to run once" };
+    return this.feedback ?? { kind: "ready", title: "RATSNEST\nREADY", detail: "Settled verified PCB; press to run once" };
   }
 
   async press(): Promise<boolean> {

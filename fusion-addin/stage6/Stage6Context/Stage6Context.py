@@ -46,38 +46,40 @@ def _document_identity(document, open_ids):
     return identity
 
 
-def _board_document_identity(document, open_ids):
+def _electronics_document_identity(document, open_ids, kind):
     if document is None:
         return _document_identity(None, open_ids)
-    ownership_check = {
-        "active_document_object_type": document.objectType,
-    }
-    board_document = adsk.electron.BoardDocument.cast(document)
-    if board_document is None:
-        ownership_check["board_document_cast_matched"] = False
+    document_type = (adsk.electron.BoardDocument if kind == "board"
+                     else adsk.electron.SchematicDocument)
+    ownership_check = {"active_document_object_type": document.objectType}
+    typed_document = document_type.cast(document)
+    if typed_document is None:
+        ownership_check["{}_document_cast_matched".format(kind)] = False
         return {
             "status": "mismatch",
-            "reason": "Active document is not a BoardDocument",
+            "reason": "Active document is not a {}Document".format(kind.capitalize()),
             "ownership_check": ownership_check,
         }
-    if not board_document.isValid:
-        raise RuntimeError("Active BoardDocument reference is invalid")
-    ownership_check.update(
-        board_document_cast_matched=True,
-        board_document_object_type=board_document.objectType,
-    )
-    document_board = board_document.board
-    if document_board is None or not document_board.isValid:
-        raise RuntimeError("Active BoardDocument has no valid Board")
-    ownership_check["document_board_object_type"] = document_board.objectType
-    identity = _document_identity(board_document, open_ids)
-    identity["source"] = "active_document_board"
+    if not typed_document.isValid:
+        raise RuntimeError("Active {}Document reference is invalid".format(kind.capitalize()))
+    ownership_check["{}_document_cast_matched".format(kind)] = True
+    ownership_check["{}_document_object_type".format(kind)] = typed_document.objectType
+    document_product = getattr(typed_document, kind)
+    if document_product is None or not document_product.isValid:
+        raise RuntimeError(
+            "Active {}Document has no valid {}".format(kind.capitalize(), kind.capitalize())
+        )
+    ownership_check["document_{}_object_type".format(kind)] = document_product.objectType
+    identity = _document_identity(typed_document, open_ids)
+    identity["source"] = "active_document_{}".format(kind)
     identity["ownership_check"] = ownership_check
     return identity
 
 
 class ContextObserver:
-    recheck_events = ("commandCreated", "commandTerminated")
+    recheck_events = (
+        "commandStarting", "commandCreated", "commandTerminated", "documentClosed",
+    )
 
     def __init__(self):
         self.session_id = None
@@ -120,9 +122,10 @@ class ContextObserver:
                 product = product_type.cast(product)
                 if product is None or not product.isValid:
                     raise RuntimeError("Classified active product cast is missing or invalid")
-            if product is not None and snapshot["classification"] == "pcb":
-                snapshot["product_document_identity"] = _board_document_identity(
-                    document, open_ids
+            if product is not None and snapshot["classification"] in ("pcb", "schematic"):
+                kind = "board" if snapshot["classification"] == "pcb" else "schematic"
+                snapshot["product_document_identity"] = _electronics_document_identity(
+                    document, open_ids, kind
                 )
             else:
                 snapshot["product_document_identity"] = _document_identity(
@@ -161,14 +164,24 @@ class ContextObserver:
 
     def event_details(self, app, event_name, args):
         details = {}
-        if event_name in ("documentDeactivating", "documentClosing", "documentClosed"):
+        if event_name in ("documentDeactivating", "documentClosing"):
             self.invalidate()
         if event_name.startswith("document"):
+            open_ids = _open_creation_ids(app)
             identity = _document_identity(
-                args.document if args is not None else None, _open_creation_ids(app)
+                args.document if args is not None else None, open_ids
             )
             details["event_document"] = identity
-            if event_name in ("documentActivating", "documentActivated"):
+            if event_name == "documentClosed":
+                closed_id = identity.get("creation_id")
+                if (
+                    not isinstance(closed_id, str) or not closed_id
+                    or self.target_document is None
+                    or closed_id == self.target_document
+                    or open_ids.count(self.target_document) != 1
+                ):
+                    self.invalidate()
+            elif event_name in ("documentActivating", "documentActivated"):
                 if identity["status"] != "unique":
                     raise RuntimeError("Activation event document is not unambiguous: {}".format(
                         identity

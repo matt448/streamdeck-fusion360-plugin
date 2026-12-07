@@ -1,6 +1,6 @@
 # Stage 9 - Stream Deck RATSNEST button
 
-Status: **Stage 9 complete for the tested Fusion + MK.2 proof of concept**
+Status: **Stage 9 complete for the tested Fusion + MK.2 proof of concept, including command-line recovery**
 
 Tested setup: 2026-12-06, Windows 11, Fusion 2707.1.23 with Python 3.14.7
 (the existing Stage 8 setup), Stream Deck 7.6.1.23033, and Stream Deck MK.2.
@@ -15,11 +15,15 @@ It connects to the Stage 8 bridge on `127.0.0.1:47653` and reads the existing
 bearer token from `%LOCALAPPDATA%\FusionDeck\auth-token`. No token needs to be
 pasted into Stream Deck settings. The plugin does not call Autodesk APIs.
 
-Only a freshly checked, settled, uniquely identified PCB named `test-pcb`
+Only a freshly checked, settled, uniquely identified PCB
 with matching product/document identity and the server's RATSNEST capability
 enabled can accept a press. A fresh REST snapshot is compared with the
 WebSocket context immediately before submission; the Fusion dispatcher still
 performs its own final main-thread context checks.
+
+The original physical tests used the disposable `test-pcb`; the name
+restriction has since been removed. Other PCB names are covered by mock tests,
+but execution on another board has not yet been verified in Fusion.
 
 There are no profiles, UPDATE buttons, arbitrary commands, or sketch
 switching in Stage 9. Automatic profiles belong to Stage 10.
@@ -72,9 +76,9 @@ Deck app once after installation.
 
 | Display | Meaning |
 | --- | --- |
-| RATSNEST READY (green) | Fresh, verified settled `test-pcb`; pressing can submit once. |
+| RATSNEST READY (green) | Fresh, identity-verified settled PCB; pressing can submit once. |
 | FUSION WAIT (amber) | Fusion context is transitioning; presses rejected. |
-| RATSNEST N/A (gray) | Unknown, unsupported, different document, or unavailable context; presses rejected. |
+| RATSNEST N/A (gray) | Unknown, unsupported, or unavailable context; presses rejected. |
 | FUSION OFFLINE (gray) | No validated WebSocket snapshot; presses rejected. |
 | RATSNEST BUSY (blue) | One request is in flight; additional presses rejected across all RATSNEST keys. |
 | RATSNEST OK (green) | Fusion confirmed execution success; feedback lasts about two seconds in the same document. |
@@ -193,6 +197,28 @@ visible Fusion effect. Successful execution does not require a new visible
 change. Evidence: Stream Deck `com.matt448.fusion-deck.0.log` and Fusion
 `stage-8-20261206T195608661490Z.jsonl`.
 
+### Command-line focus recovery follow-up - 2026-12-06
+
+The user found that pressing `/` to focus the Electronics command line,
+then Escape without entering a command, left the key stuck in WAIT.
+Executing a command or switching document tabs restored READY.
+The Fusion observer log shows `commandStarting` for
+`Electron::FocusEagleCommandLine` without a matching created/terminated
+event. The original observer invalidated the context on that event but
+scheduled a bounded recheck only on commandCreated/commandTerminated.
+
+The observer now also starts the existing bounded main-thread recheck on
+commandStarting, without special-casing this command ID or adding continuous
+polling. Document identity, timeout, and supersession guards remain in use.
+Two regression tests reproduced the missing recheck before the fix and now
+pass: a start-only command settles, and a newer document transition rejects
+the old callback. All 68 selected Stage 2/6/7/8 tests passed.
+
+The user verified the fix in Fusion after restarting Stage8Bridge: pressing
+`/` and Escape without entering a command now recovers correctly without
+switching tabs. This confirms command-line recovery on the tested setup by
+user report. No Stream Deck package reinstall was required.
+
 ### Remaining verification limits
 
 - Transient WAIT feedback was recorded in plugin logs but not separately
@@ -202,8 +228,9 @@ change. Evidence: Stream Deck `com.matt448.fusion-deck.0.log` and Fusion
   Command failures and lost-result scenarios are also mock-verified, not
   reproduced on the installed setup.
 
-Stage 9 is complete for the bounded personal-project proof of concept;
-these limits are not claims of full hardware failure-path certification.
+Stage 9 exit checks and the command-line recovery follow-up passed for the
+bounded personal-project proof of concept.
+These limits are not claims of full hardware failure-path certification.
 Only Windows is targeted;
 other platforms/builds, unattended use, and Marketplace distribution remain
 unverified.
